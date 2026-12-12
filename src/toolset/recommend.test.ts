@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { recommendCommand } from './recommend.js';
+import { recommendCommand, previewRecommend } from './recommend.js';
+import { readMeta } from '../contract/envelope.js';
 
 function fakeRecommendPage(resumes: any[]) {
   return {
@@ -53,4 +54,35 @@ test('recommend: 表格保留完整 resume_id 供后续命令使用', () => {
   const column = recommendCommand.columns.find(item => item.key === 'resume_id');
   assert.ok(column);
   assert.equal('noTruncate' in column && column.noTruncate, true);
+});
+
+test('recommend: 结果数组携带 meta，不改变 JSON 形状', async () => {
+  const items = await recommendCommand.func(fakeRecommendPage([
+    { url: '/cvview/showresumedetail?resIdEncode=r1' },
+    { url: '/cvview/showresumedetail?resIdEncode=r2' },
+  ]), { limit: 2 });
+  const meta = readMeta(items);
+
+  assert.equal(items.length, 2);
+  assert.equal(JSON.stringify(items).startsWith('['), true);
+  assert.ok(meta);
+  assert.equal(meta.page, 1);
+  assert.equal(meta.pageSize, 2);
+  assert.equal(meta.stopReason, 'limit');
+  assert.equal(meta.queryEchoSource, 'request');
+  assert.deepEqual(meta.applied, ['jobId', 'limit']);
+});
+
+test('previewRecommend: 只构造请求，不联网', () => {
+  const preview = previewRecommend({ jobId: '123', limit: 5 });
+  assert.equal(preview.dryRun, true);
+  assert.equal(preview.request.lpRecommendQueryInputVo.ejobId, 123);
+  assert.equal(preview.request.lpRecommendQueryInputVo.pageSize, 5);
+  assert.equal(preview.note, '');
+});
+
+test('previewRecommend: 未给 jobId 时提示实际运行会解析当前职位', () => {
+  const preview = previewRecommend({ limit: 20 });
+  assert.equal(preview.request.lpRecommendQueryInputVo.ejobId, 0);
+  assert.match(preview.note, /recommend init/);
 });

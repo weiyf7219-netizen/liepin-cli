@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSearchBody, mapJobCard, resolveUserStatus, resolveAgeRange } from './search.js';
+import { buildSearchBody, mapJobCard, resolveUserStatus, resolveAgeRange, resolveCompanyScope, isSearchPageUrl, previewSearch, searchCommand } from './search.js';
+import { readMeta } from '../contract/envelope.js';
 
 function parseSearchBody(body: string) {
   const params = new URLSearchParams(body);
@@ -65,6 +66,118 @@ test('buildSearchBody: 未传 userStatus/age 时保持空串', () => {
   const { cv } = parseSearchBody(buildSearchBody({}));
   assert.equal(cv.userStatus, '');
   assert.equal(cv.age, '');
+});
+
+test('buildSearchBody: 公司筛选与公司范围透传', () => {
+  const { cv } = parseSearchBody(buildSearchBody({
+    key: '硬件工程师',
+    company: '华为',
+    compSearchFilter: '1',
+  }));
+  assert.equal(cv.keys, '硬件工程师');
+  assert.equal(cv.companyKeys, '华为');
+  assert.equal(cv.compSearchFilter, '1');
+});
+
+test('resolveCompanyScope: 默认全部公司，支持 all/current/past', () => {
+  assert.equal(resolveCompanyScope(''), '0');
+  assert.equal(resolveCompanyScope('all'), '0');
+  assert.equal(resolveCompanyScope('current'), '1');
+  assert.equal(resolveCompanyScope(' past '), '2');
+  assert.equal(resolveCompanyScope('CURRENT'), '1');
+});
+
+test('resolveCompanyScope: 非法取值报错并列出可选项', () => {
+  assert.throws(() => resolveCompanyScope('now'), /--company-scope 取值无效/);
+  assert.throws(() => resolveCompanyScope('1'), /all（全部公司）/);
+});
+
+test('isSearchPageUrl: 兼容 /search 与 /ai-search，排除其他页面', () => {
+  assert.equal(isSearchPageUrl('https://lpt.liepin.com/search'), true);
+  assert.equal(isSearchPageUrl('https://lpt.liepin.com/search?from=nav'), true);
+  assert.equal(isSearchPageUrl('https://lpt.liepin.com/ai-search'), true);
+  assert.equal(isSearchPageUrl('https://lpt.liepin.com/ai-search/'), true);
+  assert.equal(isSearchPageUrl('https://lpt.liepin.com/recommend'), false);
+  assert.equal(isSearchPageUrl('https://lpt.liepin.com/searchfoo'), false);
+  assert.equal(isSearchPageUrl(''), false);
+});
+
+test('previewSearch: 默认值与实际请求一致，不联网', () => {
+  const preview = previewSearch({ query: 'FPGA' });
+  assert.equal(preview.dryRun, true);
+  assert.equal(preview.effective.query, 'FPGA');
+  assert.equal(preview.effective.age, '');
+  assert.equal(preview.request.cvSearchConditionInputVo.keys, 'FPGA');
+  assert.equal(preview.request.cvSearchConditionInputVo.companyKeys, '');
+  assert.equal(preview.request.cvSearchConditionInputVo.compSearchFilter, '0');
+});
+
+test('previewSearch: 年龄/公司/求职状态进入请求体', () => {
+  const preview = previewSearch({
+    query: '硬件工程师',
+    age: '25,40',
+    company: '华为',
+    'company-scope': 'current',
+    'user-status': '1,2',
+  });
+  assert.equal(preview.effective.age, '25,40');
+  assert.equal(preview.request.cvSearchConditionInputVo.age, '25,40');
+  assert.equal(preview.request.cvSearchConditionInputVo.companyKeys, '华为');
+  assert.equal(preview.request.cvSearchConditionInputVo.compSearchFilter, '1');
+  assert.equal(preview.request.cvSearchConditionInputVo.userStatus, '1,2');
+});
+
+function fakeSearchPage(payload: unknown) {
+  return {
+    url: () => 'https://lpt.liepin.com/search',
+    goto: async () => {},
+    evaluate: async (_fn: unknown, ...args: unknown[]) => {
+      if (args.length === 0) return 'https://lpt.liepin.com/search';
+      return { ok: true, status: 200, text: JSON.stringify(payload) };
+    },
+  } as any;
+}
+
+test('search: 返回结果并在 meta 中暴露 total/hasMore/回显', async () => {
+  const payload = {
+    flag: 1,
+    data: {
+      cvSearchResultForm: {
+        totalCount: 5,
+        cvSearchListFormList: [
+          { resIdEncode: 'r1', resName: '张**' },
+          { resIdEncode: 'r2', resName: '李**' },
+        ],
+      },
+      conditionForm: { keys: 'FPGA', age: '25,40', curPage: 0 },
+    },
+  };
+  const items = await searchCommand.func(fakeSearchPage(payload), { query: 'FPGA', age: '25,40', limit: 2 });
+  const meta = readMeta(items);
+
+  assert.equal(items.length, 2);
+  assert.ok(meta);
+  assert.equal(meta.total, 5);
+  assert.equal(meta.page, 1);
+  assert.equal(meta.pageSize, 2);
+  assert.equal(meta.hasMore, true);
+  assert.equal(meta.stopReason, 'limit');
+  assert.equal(meta.queryEchoSource, 'platform');
+  assert.equal(meta.queryEcho?.keys, 'FPGA');
+  assert.ok(meta.applied?.includes('query'));
+  assert.ok(meta.applied?.includes('age'));
+});
+
+test('search: 空结果时标记 end 且 hasMore=false', async () => {
+  const payload = { flag: 1, data: { cvSearchResultForm: { cvSearchListFormList: [] } } };
+  const items = await searchCommand.func(fakeSearchPage(payload), { query: '不存在', limit: 5 });
+  const meta = readMeta(items);
+
+  assert.equal(items.length, 0);
+  assert.equal(meta?.stopReason, 'end');
+  assert.equal(meta?.hasMore, false);
+  assert.equal(meta?.total, null);
+  assert.equal(meta?.queryEchoSource, 'request');
 });
 
 test('resolveUserStatus: 合法多选规范化，空串不限', () => {
@@ -166,4 +279,18 @@ test('mapJobCard: city 以现居住地为准（--city 过滤的是 dqs），期�
   const result = mapJobCard({ resDqName: '深圳', wantDq: '广州' }, 1);
   assert.equal(result.city, '深圳');
   assert.equal(result.want_city, '广州');
+});
+
+test('search: JSON 形状仍是数组，meta 不进入序列化', async () => {
+  const payload = { flag: 1, data: { cvSearchResultForm: { cvSearchListFormList: [{ resIdEncode: 'r1' }] } } };
+  const items = await searchCommand.func(fakeSearchPage(payload), { query: 'FPGA', limit: 1 });
+  assert.match(JSON.stringify(items), /^\[/);
+  assert.equal(JSON.stringify(items).includes('__meta'), false);
+});
+
+test('previewSearch: 字符串形式的页码/条数被规范为数字', () => {
+  const preview = previewSearch({ query: 'x', page: '2' as any, limit: '5' as any });
+  assert.equal(preview.effective.page, 2);
+  assert.equal(preview.effective.limit, 5);
+  assert.equal(preview.request.cvSearchConditionInputVo.curPage, 1);
 });

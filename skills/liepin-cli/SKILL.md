@@ -130,8 +130,11 @@ node /tmp/liepin-cli/dist/cli/index.js chatmsg <对方imId>
 | | `--degree` | 学历（如：本科） |
 | | `--user-status` | 求职状态，逗号多选：1离职找工作/2在职急寻/3在职暂不跳/4在校不找/5在校看机会/6在校可到岗/7离校找工作（如 `1,2,7`） |
 | | `--age` | 年龄区间 `低,高`（如 `25,35`） |
+| | `--company` | 公司名关键词（如 `华为`），与关键词按 AND 组合；不传则不限公司 |
+| | `--company-scope` | 公司范围：`all` 全部（默认）/ `current` 目前公司 / `past` 过往公司 |
 | | `--page` | 页码 |
 | | `--limit` | 返回条数 |
+| | `--dry-run` | 只打印将要发送的请求，不联网 |
 | `chatmsg` | `<oppositeImId>` / `--oppositeImId` | 对方 imId（chatlist 的 im_id，必需，二选一） |
 | | `--resolve-resume` | 从目标卡片解析当前 resume_id，额外一次只读请求 |
 | `resume` | `<talentId>` / `--talentId` | 简历 resIdEncode（search / recommend / talent 的 resume_id，或 chatmsg 解析值）；不要传推荐的 talentId |

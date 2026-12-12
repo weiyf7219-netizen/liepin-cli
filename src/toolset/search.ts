@@ -8,6 +8,7 @@ import {
   resolveCity, resolveCode, resolveSalary, sleepRandom,
 } from '../common/utils.js';
 import { LIEPIN_LPT_API, lptFetch, navigateToLpt } from '../common/lpt-utils.js';
+import { attachMeta, type EnvelopeMeta } from '../contract/envelope.js';
 
 export interface SearchOptions {
   query: string;
@@ -18,8 +19,26 @@ export interface SearchOptions {
   industry?: string;
   'user-status'?: string;
   age?: string;
+  company?: string;
+  'company-scope'?: string;
   page?: number;
   limit?: number;
+}
+
+/** 实际发出去的筛选（用于 meta.effective） */
+export interface SearchEffective {
+  query: string;
+  city: string;
+  experience: string;
+  salary: string;
+  degree: string;
+  industry: string;
+  userStatus: string;
+  age: string;
+  company: string;
+  companyScope: string;
+  page: number;
+  limit: number;
 }
 
 /** 求职状态码表（2026-07 实测，8 及以上服务端返回 0 召回；见 issue #10） */
@@ -60,6 +79,23 @@ export function resolveAgeRange(value: string): string {
   return `${low},${high}`;
 }
 
+/** 公司范围码表：与页面下拉一致（0 全部公司 / 1 目前公司 / 2 过往公司） */
+export const COMPANY_SCOPE_CODES: Record<string, string> = {
+  all: '0',
+  current: '1',
+  past: '2',
+};
+
+/** 校验并规范化公司范围；空串按“全部公司”处理 */
+export function resolveCompanyScope(value: string): string {
+  if (!value) return COMPANY_SCOPE_CODES.all;
+  const code = COMPANY_SCOPE_CODES[value.trim().toLowerCase()];
+  if (!code) {
+    throw new Error(`--company-scope 取值无效：“${value}”。可选：all（全部公司）| current（目前公司）| past（过往公司）`);
+  }
+  return code;
+}
+
 function resolveWorkYears(value: string): string {
   if (!value || value === '不限') return '0,99';
   const code = resolveCode(value, WORKYEAR_CODES);
@@ -94,6 +130,8 @@ export function buildSearchBody(params: {
   salaryHigh?: string;
   userStatus?: string;
   age?: string;
+  company?: string;
+  compSearchFilter?: string;
 }) {
   const ckId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
   const cvSearchConditionInputVo = {
@@ -139,8 +177,8 @@ export function buildSearchBody(params: {
     lastWork: '',
     titleKeys: '',
     titleSearchFilter: '0',
-    companyKeys: '',
-    compSearchFilter: '0',
+    companyKeys: params.company || '',
+    compSearchFilter: params.compSearchFilter || '0',
     interactiveVersion: 'v2',
     jobId: '',
     pubJobTitle: '',
@@ -195,7 +233,18 @@ export function mapJobCard(item: any, rank: number) {
   };
 }
 
-export async function search(page: RecruitPage, options: SearchOptions): Promise<any[]> {
+/** 判定是否已在搜索页（2026-12 起 /search 会 302 到 /ai-search） */
+export function isSearchPageUrl(url: string): boolean {
+  return /^https?:\/\/lpt\.liepin\.com\/(?:ai-)?search(?:[/?#]|$)/.test(String(url || ''));
+}
+
+function toNumber(value: unknown): number | null {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** 把命令参数解析成“请求所需代码 + 可回显的有效值”，搜索与 dry-run 共用 */
+export function resolveSearchParams(options: SearchOptions) {
   const {
     query,
     city = '全国',
@@ -203,11 +252,14 @@ export async function search(page: RecruitPage, options: SearchOptions): Promise
     salary = '',
     degree = '',
     industry = '',
-    page: pageNum = 1,
-    limit = 20,
+    company = '',
+    page: pageNumRaw = 1,
+    limit: limitRaw = 20,
   } = options;
 
-  // 解析参数
+  const pageNum = Number(pageNumRaw) || 1;
+  const limit = Number(limitRaw) || 20;
+
   const cityCode = city === '全国' ? '' : resolveCity(city);
   const workYearCode = resolveWorkYears(experience);
   const eduLevel = resolveEduLevels(degree)[0] || '';
@@ -215,10 +267,138 @@ export async function search(page: RecruitPage, options: SearchOptions): Promise
   const salaryRange = resolveAnnualSalary(salary);
   const userStatus = resolveUserStatus(options['user-status'] || '');
   const ageRange = resolveAgeRange(options.age || '');
+  const companyKeys = company.trim();
+  const compSearchFilter = companyKeys
+    ? resolveCompanyScope(options['company-scope'] || '')
+    : COMPANY_SCOPE_CODES.all;
 
-  // 确保在猎聘招聘者页面上
+  const effective: SearchEffective = {
+    query,
+    city,
+    experience,
+    salary,
+    degree,
+    industry,
+    userStatus,
+    age: ageRange,
+    company: companyKeys,
+    companyScope: compSearchFilter,
+    page: pageNum,
+    limit,
+  };
+
+  return {
+    cityCode,
+    workYearCode,
+    eduLevel,
+    industryCode,
+    salaryRange,
+    userStatus,
+    ageRange,
+    companyKeys,
+    compSearchFilter,
+    pageNum,
+    limit,
+    effective,
+    resolved: {
+      cityCode,
+      workYearCode,
+      eduLevel,
+      industryCode,
+      salaryLow: salaryRange.low,
+      salaryHigh: salaryRange.high,
+      userStatus,
+      age: ageRange,
+      companyKeys,
+      compSearchFilter,
+    } as Record<string, unknown>,
+  };
+}
+
+/** 从响应里取平台回显的条件（conditionForm），取不到返回 null */
+function extractConditionForm(data: any): Record<string, unknown> | null {
+  const raw = data?.data?.conditionForm
+    ?? data?.data?.cvSearchResultForm?.conditionForm
+    ?? data?.conditionForm;
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return typeof raw === 'object' ? raw : null;
+}
+
+const ECHO_KEYS = [
+  'keys', 'curPage', 'dqs', 'age', 'eduLevels', 'workyears',
+  'userStatus', 'industrys', 'companyKeys', 'compSearchFilter',
+];
+
+function pickEcho(source: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of ECHO_KEYS) {
+    if (source[key] !== undefined) out[key] = source[key];
+  }
+  return out;
+}
+
+function appliedFilters(effective: SearchEffective, resolved: Record<string, unknown>): string[] {
+  const applied: string[] = [];
+  if (effective.query) applied.push('query');
+  if (resolved.cityCode) applied.push('city');
+  if (effective.experience && resolved.workYearCode !== '0,99') applied.push('experience');
+  if (resolved.salaryLow || resolved.salaryHigh) applied.push('salary');
+  if (resolved.eduLevel) applied.push('degree');
+  if (resolved.industryCode) applied.push('industry');
+  if (effective.userStatus) applied.push('userStatus');
+  if (effective.age) applied.push('age');
+  if (effective.company) {
+    applied.push('company');
+    applied.push('companyScope');
+  }
+  return applied;
+}
+
+/** 只构造请求、不联网：用于 --dry-run */
+export function previewSearch(options: SearchOptions) {
+  const p = resolveSearchParams(options);
+  const body = buildSearchBody({
+    city: p.cityCode,
+    key: options.query,
+    currentPage: p.pageNum - 1,
+    workYearCode: p.workYearCode,
+    eduLevel: p.eduLevel,
+    industry: p.industryCode,
+    salaryLow: p.salaryRange.low,
+    salaryHigh: p.salaryRange.high,
+    userStatus: p.userStatus,
+    age: p.ageRange,
+    company: p.companyKeys,
+    compSearchFilter: p.compSearchFilter,
+  });
+  const params = new URLSearchParams(body);
+  return {
+    dryRun: true,
+    command: 'search',
+    effective: p.effective,
+    resolved: p.resolved,
+    request: {
+      cvSearchConditionInputVo: JSON.parse(params.get('cvSearchConditionInputVo') || '{}'),
+      logForm: JSON.parse(params.get('logForm') || '{}'),
+    },
+  };
+}
+
+export async function search(page: RecruitPage, options: SearchOptions): Promise<any[]> {
+  const startedAt = Date.now();
+  const p = resolveSearchParams(options);
+
+  // 确保在猎聘招聘者页面上。2026-12 起 /search 会 302 到 /ai-search，两者都算搜索页
   const currentUrl = await page.evaluate(() => window.location.href);
-  if (!String(currentUrl).includes('lpt.liepin.com/search')) {
+  if (!isSearchPageUrl(String(currentUrl))) {
     console.error('正在跳转到招聘者端搜索人才...');
     await navigateToLpt(page, '/search', 2);
   }
@@ -226,20 +406,26 @@ export async function search(page: RecruitPage, options: SearchOptions): Promise
   const apiUrl = `${LIEPIN_LPT_API}/api/com.liepin.searchfront4r.b.search`;
   const allJobs: any[] = [];
   const seenIds = new Set<string>();
-  let currentPage = pageNum;
+  let currentPage = p.pageNum;
+  let total: number | null = null;
+  let echo: Record<string, unknown> | null = null;
+  let ended = false;
+  let pageCapHit = false;
 
-  while (allJobs.length < limit) {
+  while (allJobs.length < p.limit) {
     const body = buildSearchBody({
-      city: cityCode,
-      key: query,
+      city: p.cityCode,
+      key: options.query,
       currentPage: (currentPage - 1),
-      workYearCode,
-      eduLevel,
-      industry: industryCode,
-      salaryLow: salaryRange.low,
-      salaryHigh: salaryRange.high,
-      userStatus,
-      age: ageRange,
+      workYearCode: p.workYearCode,
+      eduLevel: p.eduLevel,
+      industry: p.industryCode,
+      salaryLow: p.salaryRange.low,
+      salaryHigh: p.salaryRange.high,
+      userStatus: p.userStatus,
+      age: p.ageRange,
+      company: p.companyKeys,
+      compSearchFilter: p.compSearchFilter,
     });
 
     const data = await lptFetch(page, apiUrl, { body });
@@ -250,28 +436,64 @@ export async function search(page: RecruitPage, options: SearchOptions): Promise
       throw new Error(`搜索失败: ${msg}`);
     }
 
-    const jobList = data.data?.cvSearchResultForm?.cvSearchListFormList || [];
-    if (jobList.length === 0) break;
+    const resultForm = data.data?.cvSearchResultForm;
+    total = toNumber(resultForm?.totalCount ?? resultForm?.total ?? data.data?.totalCount) ?? total;
+    if (!echo) echo = extractConditionForm(data);
+
+    const jobList = resultForm?.cvSearchListFormList || [];
+    if (jobList.length === 0) {
+      ended = true;
+      break;
+    }
 
     for (const item of jobList) {
       const jobId = String(item.resIdEncode || '');
       if (jobId && !seenIds.has(jobId)) {
         seenIds.add(jobId);
         allJobs.push(mapJobCard(item, allJobs.length + 1));
-        if (allJobs.length >= limit) break;
+        if (allJobs.length >= p.limit) break;
       }
     }
 
     currentPage++;
 
     // 防止无限循环
-    if (currentPage > pageNum + 10) break;
+    if (currentPage > p.pageNum + 10) {
+      pageCapHit = true;
+      break;
+    }
 
     // 翻页间隔，避免密集请求触发风控
-    if (allJobs.length < limit) await sleepRandom(800, 2000);
+    if (allJobs.length < p.limit) await sleepRandom(800, 2000);
   }
 
-  return allJobs;
+  const effectiveRecord = p.effective as unknown as Record<string, unknown>;
+  const hasMore = total !== null ? allJobs.length < total : (ended ? false : null);
+  const stopReason: EnvelopeMeta['stopReason'] = allJobs.length >= p.limit
+    ? 'limit'
+    : ended
+      ? 'end'
+      : pageCapHit
+        ? 'limit'
+        : null;
+
+  const meta: EnvelopeMeta = {
+    fetchedAt: new Date().toISOString(),
+    durationMs: Date.now() - startedAt,
+    page: p.pageNum,
+    pageSize: p.limit,
+    hasMore,
+    total,
+    effective: effectiveRecord,
+    resolved: p.resolved,
+    queryEcho: echo ? pickEcho(echo) : effectiveRecord,
+    queryEchoSource: echo ? 'platform' : 'request',
+    applied: appliedFilters(p.effective, p.resolved),
+    ignored: [],
+    stopReason,
+  };
+
+  return attachMeta(allJobs, meta);
 }
 
 /** 搜索结果列定义 */
@@ -299,11 +521,15 @@ export const searchCommand = {
     { name: 'salary', type: 'string', default: '', help: '月薪范围：3K以下/3-5K/5-10K/10-15K/15-20K/20-30K/30-50K/50K以上' },
     { name: 'degree', type: 'string', default: '', help: '学历：大专/本科/硕士/博士' },
     { name: 'industry', type: 'string', default: '', help: '行业（如 "互联网" / "金融"）' },
+    { name: 'company', type: 'string', default: '', help: '公司名关键词（如 "华为"），与关键词按 AND 组合；不传则不限公司' },
+    { name: 'company-scope', type: 'string', default: '', help: '公司范围：all 全部公司（默认）/ current 目前公司 / past 过往公司' },
     { name: 'user-status', type: 'string', default: '', help: '求职状态，逗号多选：1离职找工作/2在职急寻/3在职暂不跳/4在校不找/5在校看机会/6在校可到岗/7离校找工作（如 "1,2,7"）' },
     { name: 'age', type: 'string', default: '', help: '年龄区间 "低,高"（如 "25,35"）' },
     { name: 'page', type: 'int', default: 1, help: '页码（1-based）' },
     { name: 'limit', type: 'int', default: 20, help: '返回条数（1-40）' },
+    { name: 'dry-run', type: 'boolean', default: false, help: '只打印将要发送的请求，不联网' },
   ],
   columns: SEARCH_COLUMNS,
   func: search,
+  dryRun: (options: SearchOptions) => previewSearch(options),
 };

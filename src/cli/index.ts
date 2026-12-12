@@ -23,6 +23,14 @@ import { quitCommand } from '../toolset/quit.js';
 import { riskCommand } from '../toolset/risk.js';
 import { assertRiskStopAllowed, recordRiskStop } from '../common/risk-stop.js';
 import { acquireBusyLock, releaseBusyLock } from '../common/busy_lock.js';
+import { capabilitiesCommand } from '../toolset/capabilities.js';
+import {
+  ContractError,
+  buildEnvelope,
+  buildErrorEnvelope,
+  exitCodeForError,
+  readMeta,
+} from '../contract/envelope.js';
 
 /** 从包根 package.json 读取版本号（dist/cli/index.js -> ../../package.json） */
 const pkg = JSON.parse(
@@ -49,6 +57,7 @@ interface Command {
   }>;
   requiresPage?: boolean;
   func: (page: any, options: any) => Promise<any>;
+  dryRun?: (options: any) => Promise<any> | any;
 }
 
 /** 所有命令 */
@@ -67,6 +76,7 @@ const commands: Command[] = [
   skillCommand,
   quitCommand,
   riskCommand,
+  capabilitiesCommand,
 ];
 
 /** 显示帮助信息 */
@@ -84,6 +94,8 @@ ${commands.map(cmd => `  ${cmd.name.padEnd(15)} ${cmd.description}`).join('\n')}
   --help, -h      显示帮助信息
   --version, -v   显示版本信息
   --json          以 JSON 格式输出（AI Agent 友好）
+  --envelope      输出机器可读信封（含有效参数、分页与停止原因）
+  --dry-run       只打印将要发送的请求，不联网（search / recommend）
 
 示例:
   liepin search 前端工程师
@@ -247,6 +259,15 @@ async function main(): Promise<void> {
       }
     }
 
+    if (cmdOptions['dry-run'] === true) {
+      if (!cmd.dryRun) {
+        throw new ContractError('FEATURE_UNAVAILABLE', `命令 '${command}' 不支持 --dry-run`);
+      }
+      const preview = await cmd.dryRun(cmdOptions);
+      console.log(JSON.stringify(preview, null, 2));
+      return;
+    }
+
     if (requiresPage) {
       // login 端口上没有实例时才需要直接拉一只有头的（扫码看不见就没法登录）。
       // **已有实例一律不动**：先由 login 命令探一次登录态，还有效就直接复用，确实要人工
@@ -269,10 +290,31 @@ async function main(): Promise<void> {
     // 执行命令
     const result = await cmd.func(page, cmdOptions);
 
+    // capabilities 本身就是机器可读文档，默认直接输出 JSON
+    if (command === 'capabilities') {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+
+    if (options.envelope === true) {
+      const meta = readMeta(result) ?? {
+        fetchedAt: new Date().toISOString(),
+        queryEcho: null,
+        queryEchoSource: 'request',
+        stopReason: null,
+      };
+      console.log(JSON.stringify(buildEnvelope(command, result, meta, pkg.version), null, 2));
+      return;
+    }
+
     // 格式化输出
     formatOutput(result, cmd.columns, options.json === true);
   } catch (error) {
-    console.error('错误:', error instanceof Error ? error.message : String(error));
+    if (options.envelope === true) {
+      console.error(JSON.stringify(buildErrorEnvelope(command, error, pkg.version), null, 2));
+    } else {
+      console.error('错误:', error instanceof Error ? error.message : String(error));
+    }
     // 让调用方（脚本 / AI Agent）无需解析文案即可判别错误类别：
     // 2 = 登录态失效（AuthExpiredError），3 = 风控/安全异常（RiskControlError）
     const name = error instanceof Error ? error.name : '';
@@ -284,7 +326,7 @@ async function main(): Promise<void> {
           writeError instanceof Error ? writeError.message : String(writeError));
       }
     }
-    process.exitCode = name === 'AuthExpiredError' ? 2 : name === 'RiskControlError' ? 3 : 1;
+    process.exitCode = exitCodeForError(error);
   } finally {
     // 只断 CDP，不关浏览器：跨命令常驻，下条命令直连同一只实例（同一登录态），
     // DSH 面板的镜像也才有东西可连。要真正关掉用 `liepin quit`。

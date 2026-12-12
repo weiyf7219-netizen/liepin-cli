@@ -5,6 +5,7 @@
 import type { RecruitPage } from '../browser/recruit-page.js';
 import { RECOMMEND_COLUMNS } from '../common/utils.js';
 import { LIEPIN_LPT_API, lptFetch, navigateToLpt } from '../common/lpt-utils.js';
+import { attachMeta, type EnvelopeMeta } from '../contract/envelope.js';
 
 export interface RecommendOptions {
   jobTitle?: string;
@@ -64,6 +65,7 @@ function mapRecommendCandidate(item: any) {
 }
 
 export async function recommend(page: RecruitPage, options: RecommendOptions): Promise<any[]> {
+  const startedAt = Date.now();
   const { jobId = '', limit = 20 } = options;
 
   // 导航到推荐页面
@@ -97,7 +99,47 @@ export async function recommend(page: RecruitPage, options: RecommendOptions): P
   }
 
   // 映射结果
-  return response.data.list.slice(0, Number(limit) || 20).map(mapRecommendCandidate);
+  const items = response.data.list.slice(0, Number(limit) || 20).map(mapRecommendCandidate);
+
+  const ignored: string[] = [];
+  if (options.jobTitle) ignored.push('jobTitle');
+  if (Number(options.page) > 1) ignored.push('page');
+
+  const effective = { jobId: String(ejobId), limit: Number(limit) || 20 } as Record<string, unknown>;
+  const meta: EnvelopeMeta = {
+    fetchedAt: new Date().toISOString(),
+    durationMs: Date.now() - startedAt,
+    page: 1,
+    pageSize: Number(limit) || 20,
+    hasMore: null,
+    total: response.data?.total ?? response.data?.totalCount ?? null,
+    effective,
+    resolved: { ejobId: String(ejobId) },
+    queryEcho: effective,
+    queryEchoSource: 'request',
+    applied: ['jobId', 'limit'],
+    ignored,
+    stopReason: items.length >= (Number(limit) || 20) ? 'limit' : 'end',
+  };
+
+  return attachMeta(items, meta);
+}
+
+/** 只构造请求、不联网：用于 --dry-run */
+export function previewRecommend(options: RecommendOptions) {
+  const jobId = String(options.jobId || '');
+  const limit = Number(options.limit) || 20;
+  const body = buildRecommendBody(jobId || '0', limit);
+  const params = new URLSearchParams(body);
+  return {
+    dryRun: true,
+    command: 'recommend',
+    note: jobId ? '' : '未指定 --jobId 时，实际运行会先从 recommend init 解析当前职位',
+    effective: { jobId, limit },
+    request: {
+      lpRecommendQueryInputVo: JSON.parse(params.get('lpRecommendQueryInputVo') || '{}'),
+    },
+  };
 }
 
 /** 推荐候选人命令定义 */
@@ -109,10 +151,12 @@ export const recommendCommand = {
     { name: 'jobId', type: 'string', default: '', help: '猎聘职位 ID（默认使用推荐页当前职位）' },
     { name: 'page', type: 'int', default: 1, help: '页码（1-based）' },
     { name: 'limit', type: 'int', default: 20, help: '返回条数（1-40）' },
+    { name: 'dry-run', type: 'boolean', default: false, help: '只打印将要发送的请求，不联网' },
   ],
   columns: [
     ...RECOMMEND_COLUMNS,
     { header: '简历ID', key: 'resume_id', width: 23, noTruncate: true },
   ],
   func: recommend,
+  dryRun: (options: RecommendOptions) => previewRecommend(options),
 };

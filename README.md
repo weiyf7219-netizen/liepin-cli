@@ -173,7 +173,8 @@ liepin request-resume "<resume_id>" --json
 | 命令 | 常用参数 | 说明 |
 | --- | --- | --- |
 | `login` | `--timeout 120`、`--force` | 人工登录或复用现有会话 |
-| `search "关键词"` | `--city`、`--experience`、`--salary`、`--degree`、`--industry`、`--user-status`、`--age`、`--page`、`--limit` | 搜索人才，默认第 1 页、20 条 |
+| `search "关键词"` | `--city`、`--experience`、`--salary`、`--degree`、`--industry`、`--user-status`、`--age`、`--company`、`--company-scope`、`--page`、`--limit`、`--dry-run` | 搜索人才，默认第 1 页、20 条 |
+| `capabilities` | 无 | 输出能力清单（各命令支持哪些筛选、是否服务端生效） |
 | `resume "<简历ID>"` | 也可用 `--talentId "<resume_id>"` | 值须为 resIdEncode；没有 `--resume-id` 别名，受账号查看权限限制 |
 | `recommend` | `--jobId`、`--limit` | 查看某职位的推荐候选人，默认最多 20 条，单次最多 40 条 |
 | `talent` | `--query "姓名"`、`--page`、`--limit` | 查看投递候选人，默认第 1 页、20 条，单页最多 40 条 |
@@ -197,10 +198,20 @@ liepin request-resume "<resume_id>" --json
 | `--industry` | 行业名称或代码，如 `互联网`、`金融` |
 | `--user-status` | 逗号多选，如 `1,2,7`。1 离职找工作，2 在职急寻，3 在职暂不跳，4 在校不找，5 在校看机会，6 在校可到岗，7 离校找工作 |
 | `--age` | `25,35`，格式为 `低,高` |
+| `--company` | 公司名关键词，如 `华为`；与关键词按 AND 组合，不传则不限公司 |
+| `--company-scope` | `all` 全部公司（默认）、`current` 目前公司、`past` 过往公司；仅在传 `--company` 时生效 |
 | `--page` | 起始页码，从 1 开始 |
 | `--limit` | 返回条数，默认 20。`search` 会按需继续翻页，达到条数、没有结果或内部翻页上限时停止 |
 
 `--salary` 未识别时会按不限薪资查询。工作经验和学历按表中的写法填写，CLI 不校验所有筛选值。`--user-status` 和 `--age` 格式错误则直接报参数错误。
+
+### 机器可读输出（Agent / 脚本）
+
+- `--json`：保持原有数组/对象结构，老调用不受影响
+- `--envelope`：输出 `{schemaVersion, cliVersion, command, ok, data, meta}`；`meta` 含 `effective`（实际发出）、`queryEcho`（平台回显）、`applied` / `ignored`、`page` / `pageSize` / `total` / `hasMore` / `stopReason`
+- `--dry-run`：`search` / `recommend` 只打印请求体，不联网
+- `capabilities`：查询每个命令支持哪些筛选，以及是 `server` / `client` / `unsupported`
+- 退出码：`0` 成功、`1` 一般错误、`2` 登录失效、`3` 风控、`4` 预算用尽、`5` 能力或参数不支持
 
 部分已声明参数尚未接入请求：`recommend` 的 `--jobTitle`、`--page`，以及 `talent` 的 `--salary`、`--degree` 当前不生效。`talent --city` 直接使用城市代码，`talent --experience` 使用 `3-5` 这样的数字范围，不能照搬 `search` 的全部筛选写法。
 

@@ -22,6 +22,7 @@ const PATH_TO_SFROM: Array<[RegExp, string]> = [
   [/\/recommend(?:\/|$)/, SFROM_BY_SOURCE.recommend],
   [/\/talent(?:\/|$)/, SFROM_BY_SOURCE.talent],
   [/\/chat(?:\/|$)/, SFROM_BY_SOURCE.chat],
+  [/\/ai-search(?:\/|$)/, SFROM_BY_SOURCE.search],
   [/\/search(?:\/|$)/, SFROM_BY_SOURCE.search],
 ];
 

@@ -1,8 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assertLptPageAlive, getResumeInfo, lptFetch, RiskControlError, safeGoto } from './lpt-utils.js';
+import { assertLptPageAlive, getResumeInfo, lptFetch, RiskControlError, safeGoto, resolveSfrom } from './lpt-utils.js';
 
 const fakePage = (url: string) => ({ url: () => url }) as any;
+
+test('resolveSfrom: /ai-search 与 /search 都归为搜索来源', () => {
+  assert.equal(resolveSfrom(undefined, 'https://lpt.liepin.com/ai-search'), 'R_SEARCH_CONDITION');
+  assert.equal(resolveSfrom(undefined, 'https://lpt.liepin.com/search?x=1'), 'R_SEARCH_CONDITION');
+  assert.equal(resolveSfrom(undefined, 'https://lpt.liepin.com/recommend'), 'R_HOMEPAGE_RECMD');
+});
 
 test('assertLptPageAlive: about:blank 抛 RiskControlError（issue #17 安全脚本清空页面）', () => {
   assert.throws(

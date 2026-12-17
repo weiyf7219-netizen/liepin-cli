@@ -5,6 +5,7 @@
 export * from './login.js';
 export * from './search.js';
 export * from './chatlist.js';
+export * from './chatmark.js';
 export * from './chatmsg.js';
 export * from './recommend.js';
 export * from './talent.js';

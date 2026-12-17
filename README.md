@@ -76,6 +76,8 @@ liepin resume "<resume_id>" --json
 
 `search --city` 按候选人现居住地过滤，期望城市另见结果中的 `want_city`。加 `--json` 能读到表格中未显示的标识符和字段。
 
+搜索支持平台级过滤已沟通/已查看：`--hide-communicated me` 对应「隐藏我已沟通」，`--hide-communicated team` 对应「隐藏我和同事已沟通」，`--hide-viewed` 对应「隐藏已查看」。结果 JSON 额外保留平台返回的 `communicated` / `viewed` 布尔字段，便于核对。
+
 ### 4. 查看职位、推荐和投递候选人
 
 先查看职位列表，取得 `jobId`。
@@ -103,18 +105,19 @@ liepin talent --limit 5 --json
 | `resume_id` | `search`、`recommend`、`talent`，或 `chatmsg --resolve-resume` | 传给 `resume`、`greet`、`request-phone` 或 `request-resume`；推荐结果从 URL 的 `resIdEncode` 提取 |
 | `talentId` | `recommend` | 推荐记录的原始标识，保留以兼容旧输出；不能代替 `resume_id` |
 | `user_id` | `search`、`recommend`、`talent`、`chatlist` | 传给 `greet` 发起默认沟通；不能代替 `chatmsg` 的参数 |
-| `im_id` | `chatlist` | 对方的 IM 标识，传给 `chatmsg` |
+| `im_id` | `chatlist` | 对方的 IM 标识，传给 `chatmsg` / `chatmark` |
 | `jobId` | `joblist` | 传给 `recommend --jobId` 或 `greet --ejobId` |
 
 ### 5. 查看已有会话
 
-查看最近一批会话。
+查看最近一批会话，或只查看未读。
 
 ```bash
 liepin chatlist --limit 20 --json
+liepin chatlist --unread --all --json
 ```
 
-使用结果中的 `im_id` 查看该会话的消息。
+`--all` 按 `sortValue` 游标翻页，默认最多 1000 条（可用 `--limit` 提到 10000）；单次请求 `pageSize` 最多 100。使用结果中的 `im_id` 查看该会话的消息。
 
 ```bash
 liepin chatmsg "<im_id>" --limit 50 --json
@@ -129,6 +132,17 @@ liepin chatmsg "<im_id>" --resolve-resume --json
 ```
 
 该选项默认关闭；开启后要求本批消息中有属于目标候选人的简历卡片，并增加一次只读请求，成功时输出 `resume_id`。缺少卡片、卡片缺少 `userId` 或同一会话的标识不一致时直接报错，不回退使用历史 ID。
+
+### 6. 清未读
+
+`chatlist` 的 `unread_count` 是平台状态。只拉消息不会自动清未读；确认不需要再回看时，可显式把指定会话标为已读：
+
+```bash
+liepin chatmark "<im_id>" --dry-run
+liepin chatmark "<im_id>" --confirm --json
+```
+
+这是平台写操作：不发消息，但候选人可能看到「已读」。命令只处理指定 `im_id`，不提供批量清空；执行后会回读聊天列表，只有目标会话 `unread_count` 变为 `0` 才返回 `confirmed: true`。
 
 ## 发起沟通前先确认
 
@@ -173,14 +187,15 @@ liepin request-resume "<resume_id>" --json
 | 命令 | 常用参数 | 说明 |
 | --- | --- | --- |
 | `login` | `--timeout 120`、`--force` | 人工登录或复用现有会话 |
-| `search "关键词"` | `--city`、`--experience`、`--salary`、`--degree`、`--industry`、`--user-status`、`--age`、`--company`、`--company-scope`、`--page`、`--limit`、`--dry-run` | 搜索人才，默认第 1 页、20 条 |
+| `search "关键词"` | `--city`、`--experience`、`--salary`、`--degree`、`--industry`、`--user-status`、`--age`、`--company`、`--company-scope`、`--hide-communicated <me|team>`、`--hide-viewed`、`--page`、`--limit`、`--dry-run` | 搜索人才，默认第 1 页、20 条；`--hide-communicated me` 隐藏我已沟通，`team` 隐藏我和同事已沟通；`--hide-viewed` 隐藏已查看 |
 | `capabilities` | 无 | 输出能力清单（各命令支持哪些筛选、是否服务端生效） |
 | `resume "<简历ID>"` | 也可用 `--talentId "<resume_id>"` | 值须为 resIdEncode；没有 `--resume-id` 别名，受账号查看权限限制 |
 | `recommend` | `--jobId`、`--limit` | 查看某职位的推荐候选人，默认最多 20 条，单次最多 40 条 |
 | `talent` | `--query "姓名"`、`--page`、`--limit` | 查看投递候选人，默认第 1 页、20 条，单页最多 40 条 |
 | `joblist` | `--status 招聘中`、`--page`、`--limit` | 查看职位；状态筛选作用于本次取得的一页，单页最多 40 条 |
-| `chatlist` | `--limit 30` | 查看最近一批会话 |
+| `chatlist` | `--limit 30`、`--unread`、`--all` | 查看最近一批会话；`--unread` 只返回未读，`--all` 按游标翻页（默认 1000，最多 10000） |
 | `chatmsg "<im_id>"` | `--limit 50`、`--resolve-resume` | 查看最近一批消息，最多 100 条；可显式解析当前简历 ID |
+| `chatmark "<im_id>"` | `--confirm`、`--dry-run`、`--limit` | 把指定会话标为已读；平台写操作，需显式确认；`--limit` 控制查找目标的最大会话数 |
 | `greet "<简历ID或user_id>"` | `--ejobId`、`--jobId`、`--message` | `--jobId` 是 `--ejobId` 的别名；自定义消息只支持简历 ID |
 | `request-phone "<简历ID>"` | 无命令专属选项 | 向已有会话的候选人索要手机号 |
 | `request-resume "<简历ID>"` | 无命令专属选项 | 向已有会话的候选人索要简历 |

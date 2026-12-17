@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSearchBody, mapJobCard, resolveUserStatus, resolveAgeRange, resolveCompanyScope, isSearchPageUrl, previewSearch, searchCommand } from './search.js';
+import { buildSearchBody, mapJobCard, resolveUserStatus, resolveAgeRange, resolveCompanyScope, resolveHideCommunicated, isSearchPageUrl, previewSearch, searchCommand } from './search.js';
 import { readMeta } from '../contract/envelope.js';
 
 function parseSearchBody(body: string) {
@@ -293,4 +293,26 @@ test('previewSearch: 字符串形式的页码/条数被规范为数字', () => {
   assert.equal(preview.effective.page, 2);
   assert.equal(preview.effective.limit, 5);
   assert.equal(preview.request.cvSearchConditionInputVo.curPage, 1);
+});
+
+
+test('resolveHideCommunicated: 空值不限，me/team 映射平台 filterChat 1/2', () => {
+  assert.equal(resolveHideCommunicated(''), '');
+  assert.equal(resolveHideCommunicated('me'), '1');
+  assert.equal(resolveHideCommunicated(' TEAM '), '2');
+  assert.throws(() => resolveHideCommunicated('all'), /--hide-communicated 取值无效/);
+});
+
+test('previewSearch: 隐藏已沟通/已查看进入请求体和 meta', () => {
+  const preview = previewSearch({ query: '财务', 'hide-communicated': 'team', 'hide-viewed': true });
+  assert.equal(preview.request.cvSearchConditionInputVo.filterChat, '2');
+  assert.equal(preview.request.cvSearchConditionInputVo.filterRead, '1');
+  assert.equal(preview.effective.hideCommunicated, 'team');
+  assert.equal(preview.effective.hideViewed, true);
+});
+
+test('mapJobCard: 保留平台沟通/查看状态供核对筛选结果', () => {
+  const result = mapJobCard({ chat: true, read: false }, 1);
+  assert.equal(result.communicated, true);
+  assert.equal(result.viewed, false);
 });

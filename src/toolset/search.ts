@@ -21,6 +21,8 @@ export interface SearchOptions {
   age?: string;
   company?: string;
   'company-scope'?: string;
+  'hide-communicated'?: string;
+  'hide-viewed'?: boolean | string;
   page?: number;
   limit?: number;
 }
@@ -37,6 +39,8 @@ export interface SearchEffective {
   age: string;
   company: string;
   companyScope: string;
+  hideCommunicated: string;
+  hideViewed: boolean;
   page: number;
   limit: number;
 }
@@ -96,6 +100,22 @@ export function resolveCompanyScope(value: string): string {
   return code;
 }
 
+/** 隐藏已沟通范围：me=隐藏我已沟通（平台 filterChat=1）/ team=隐藏我和同事已沟通（filterChat=2） */
+export const HIDE_COMMUNICATED_CODES: Record<string, string> = {
+  me: '1',
+  team: '2',
+};
+
+export function resolveHideCommunicated(value: string): string {
+  if (!value) return '';
+  const key = value.trim().toLowerCase();
+  const code = HIDE_COMMUNICATED_CODES[key];
+  if (!code) {
+    throw new Error(`--hide-communicated 取值无效：“${value}”。可选：me（隐藏我已沟通）| team（隐藏我和同事已沟通）`);
+  }
+  return code;
+}
+
 function resolveWorkYears(value: string): string {
   if (!value || value === '不限') return '0,99';
   const code = resolveCode(value, WORKYEAR_CODES);
@@ -132,6 +152,9 @@ export function buildSearchBody(params: {
   age?: string;
   company?: string;
   compSearchFilter?: string;
+  filterChat?: string;
+  filterRead?: string;
+  filterDownload?: string;
 }) {
   const ckId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
   const cvSearchConditionInputVo = {
@@ -171,9 +194,9 @@ export function buildSearchBody(params: {
     manageExp: '',
     language_skills: '',
     language_content: '',
-    filterRead: '',
-    filterChat: '',
-    filterDownload: '',
+    filterRead: params.filterRead || '',
+    filterChat: params.filterChat || '',
+    filterDownload: params.filterDownload || '',
     lastWork: '',
     titleKeys: '',
     titleSearchFilter: '0',
@@ -230,6 +253,8 @@ export function mapJobCard(item: any, rank: number) {
     user_id: String(item.usercId || ''),
     im_id: String(item.imId || ''),
     url: item.resumeUrl || '',
+    communicated: Boolean(item.chat),
+    viewed: Boolean(item.read),
   };
 }
 
@@ -271,6 +296,12 @@ export function resolveSearchParams(options: SearchOptions) {
   const compSearchFilter = companyKeys
     ? resolveCompanyScope(options['company-scope'] || '')
     : COMPANY_SCOPE_CODES.all;
+  const hideCommunicatedRaw = String(options['hide-communicated'] ?? '').trim().toLowerCase();
+  const filterChat = resolveHideCommunicated(hideCommunicatedRaw);
+  const hideViewedRaw = options['hide-viewed'];
+  const hideViewed = hideViewedRaw === true || hideViewedRaw === 'true' || hideViewedRaw === '1';
+  const filterRead = hideViewed ? '1' : '';
+  const hideCommunicated = filterChat === '1' ? 'me' : filterChat === '2' ? 'team' : '';
 
   const effective: SearchEffective = {
     query,
@@ -283,6 +314,8 @@ export function resolveSearchParams(options: SearchOptions) {
     age: ageRange,
     company: companyKeys,
     companyScope: compSearchFilter,
+    hideCommunicated,
+    hideViewed,
     page: pageNum,
     limit,
   };
@@ -311,6 +344,8 @@ export function resolveSearchParams(options: SearchOptions) {
       age: ageRange,
       companyKeys,
       compSearchFilter,
+      filterChat,
+      filterRead,
     } as Record<string, unknown>,
   };
 }
@@ -335,6 +370,7 @@ function extractConditionForm(data: any): Record<string, unknown> | null {
 const ECHO_KEYS = [
   'keys', 'curPage', 'dqs', 'age', 'eduLevels', 'workyears',
   'userStatus', 'industrys', 'companyKeys', 'compSearchFilter',
+  'filterChat', 'filterRead',
 ];
 
 function pickEcho(source: Record<string, unknown>): Record<string, unknown> {
@@ -359,6 +395,8 @@ function appliedFilters(effective: SearchEffective, resolved: Record<string, unk
     applied.push('company');
     applied.push('companyScope');
   }
+  if (resolved.filterChat) applied.push('hideCommunicated');
+  if (resolved.filterRead) applied.push('hideViewed');
   return applied;
 }
 
@@ -378,6 +416,8 @@ export function previewSearch(options: SearchOptions) {
     age: p.ageRange,
     company: p.companyKeys,
     compSearchFilter: p.compSearchFilter,
+    filterChat: String(p.resolved.filterChat || ''),
+    filterRead: String(p.resolved.filterRead || ''),
   });
   const params = new URLSearchParams(body);
   return {
@@ -426,6 +466,8 @@ export async function search(page: RecruitPage, options: SearchOptions): Promise
       age: p.ageRange,
       company: p.companyKeys,
       compSearchFilter: p.compSearchFilter,
+      filterChat: String(p.resolved.filterChat || ''),
+      filterRead: String(p.resolved.filterRead || ''),
     });
 
     const data = await lptFetch(page, apiUrl, { body });
@@ -523,6 +565,8 @@ export const searchCommand = {
     { name: 'industry', type: 'string', default: '', help: '行业（如 "互联网" / "金融"）' },
     { name: 'company', type: 'string', default: '', help: '公司名关键词（如 "华为"），与关键词按 AND 组合；不传则不限公司' },
     { name: 'company-scope', type: 'string', default: '', help: '公司范围：all 全部公司（默认）/ current 目前公司 / past 过往公司' },
+    { name: 'hide-communicated', type: 'string', default: '', help: '隐藏已沟通：me 隐藏我已沟通 / team 隐藏我和同事已沟通（平台 filterChat）' },
+    { name: 'hide-viewed', type: 'boolean', default: false, help: '隐藏已查看（平台查看情况筛选 filterRead）' },
     { name: 'user-status', type: 'string', default: '', help: '求职状态，逗号多选：1离职找工作/2在职急寻/3在职暂不跳/4在校不找/5在校看机会/6在校可到岗/7离校找工作（如 "1,2,7"）' },
     { name: 'age', type: 'string', default: '', help: '年龄区间 "低,高"（如 "25,35"）' },
     { name: 'page', type: 'int', default: 1, help: '页码（1-based）' },

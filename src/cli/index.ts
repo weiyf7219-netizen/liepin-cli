@@ -11,6 +11,7 @@ import { CdpBrowser, probeRemoteHeadless } from '../browser/cdp_browser.js';
 import { loginCommand } from '../toolset/login.js';
 import { searchCommand } from '../toolset/search.js';
 import { chatlistCommand } from '../toolset/chatlist.js';
+import { chatmarkCommand } from '../toolset/chatmark.js';
 import { chatmsgCommand } from '../toolset/chatmsg.js';
 import { recommendCommand } from '../toolset/recommend.js';
 import { talentCommand } from '../toolset/talent.js';
@@ -65,6 +66,7 @@ const commands: Command[] = [
   loginCommand,
   searchCommand,
   chatlistCommand,
+  chatmarkCommand,
   chatmsgCommand,
   recommendCommand,
   talentCommand,
@@ -95,14 +97,15 @@ ${commands.map(cmd => `  ${cmd.name.padEnd(15)} ${cmd.description}`).join('\n')}
   --version, -v   显示版本信息
   --json          以 JSON 格式输出（AI Agent 友好）
   --envelope      输出机器可读信封（含有效参数、分页与停止原因）
-  --dry-run       只打印将要发送的请求，不联网（search / recommend）
+  --dry-run       只打印将要发送的请求，不联网（search / recommend / chatmark）
 
 示例:
   liepin search 前端工程师
   liepin search 前端工程师 --city 北京 --experience 3-5年
   liepin resume <简历ID>          # 取 search / recommend / talent 的 resume_id
-  liepin chatlist
+  liepin chatlist --unread --all --json
   liepin chatmsg <对方imId> --resolve-resume --json
+  liepin chatmark <对方imId> --confirm
   liepin recommend
 `);
 }

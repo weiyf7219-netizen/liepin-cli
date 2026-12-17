@@ -62,6 +62,9 @@ node /tmp/liepin-cli/dist/cli/index.js search 前端工程师
 
 # 带筛选条件
 node /tmp/liepin-cli/dist/cli/index.js search 前端工程师 --city 北京 --experience 3-5年 --salary 20-30K
+
+# 排除已沟通/已查看（平台筛选）
+node /tmp/liepin-cli/dist/cli/index.js search 前端工程师 --hide-communicated me --hide-viewed
 ```
 
 ### 查看简历
@@ -132,6 +135,8 @@ node /tmp/liepin-cli/dist/cli/index.js chatmsg <对方imId>
 | | `--age` | 年龄区间 `低,高`（如 `25,35`） |
 | | `--company` | 公司名关键词（如 `华为`），与关键词按 AND 组合；不传则不限公司 |
 | | `--company-scope` | 公司范围：`all` 全部（默认）/ `current` 目前公司 / `past` 过往公司 |
+| | `--hide-communicated` | 隐藏已沟通：`me` 隐藏我已沟通 / `team` 隐藏我和同事已沟通 |
+| | `--hide-viewed` | 隐藏已查看 |
 | | `--page` | 页码 |
 | | `--limit` | 返回条数 |
 | | `--dry-run` | 只打印将要发送的请求，不联网 |

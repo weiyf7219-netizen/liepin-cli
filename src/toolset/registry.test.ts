@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { loginCommand } from './login.js';
 import { searchCommand } from './search.js';
 import { chatlistCommand } from './chatlist.js';
+import { chatmarkCommand } from './chatmark.js';
 import { chatmsgCommand } from './chatmsg.js';
 import { recommendCommand } from './recommend.js';
 import { talentCommand } from './talent.js';
@@ -32,7 +33,7 @@ interface CommandShape {
 
 const allCommands: CommandShape[] = [
   loginCommand, searchCommand,
-  chatlistCommand, chatmsgCommand, recommendCommand, talentCommand,
+  chatlistCommand, chatmarkCommand, chatmsgCommand, recommendCommand, talentCommand,
   resumeCommand, greetCommand, requestPhoneCommand, requestResumeCommand,
   joblistCommand, skillCommand,
 ];

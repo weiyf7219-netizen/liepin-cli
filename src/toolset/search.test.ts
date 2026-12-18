@@ -242,12 +242,42 @@ test('resolveAgeRange: 合法区间规范化，空串不限', () => {
   assert.equal(resolveAgeRange(''), '');
   assert.equal(resolveAgeRange('25,35'), '25,35');
   assert.equal(resolveAgeRange(' 25 , 35 '), '25,35');
+  assert.equal(resolveAgeRange('20-35'), '20,35');
+  assert.equal(resolveAgeRange('20-35岁'), '20,35');
+  assert.equal(resolveAgeRange('40岁及以下'), '16,40');
+  assert.equal(resolveAgeRange('40岁以上'), '40,99');
+  assert.equal(resolveAgeRange('不限'), '');
 });
 
 test('resolveAgeRange: 非法格式与倒置区间报错', () => {
   assert.throws(() => resolveAgeRange('25'), /--age 格式无效/);
-  assert.throws(() => resolveAgeRange('25-35'), /--age 格式无效/);
   assert.throws(() => resolveAgeRange('35,25'), /--age 区间无效/);
+  assert.throws(() => resolveAgeRange('35-25'), /--age 区间无效/);
+});
+
+test('previewSearch: 计划写法自动归一化为猎聘代码与区间', () => {
+  const preview = previewSearch({
+    query: '硬件工程师',
+    degree: '本科及以上',
+    experience: '3-5年',
+    age: '40岁及以下',
+  });
+  assert.equal(preview.effective.degree, '本科');
+  assert.equal(preview.request.cvSearchConditionInputVo.eduLevels[0], '040');
+  assert.equal(preview.request.cvSearchConditionInputVo.workyears, '3,5');
+  assert.equal(preview.request.cvSearchConditionInputVo.age, '16,40');
+});
+
+test('previewSearch: 猎聘无法精确表达的经验区间跳过并本地硬筛', () => {
+  const preview = previewSearch({
+    query: '硬件工程师',
+    degree: '硕士及以上',
+    experience: '3年及以上',
+  });
+  assert.equal(preview.effective.degree, '硕士');
+  assert.equal(preview.request.cvSearchConditionInputVo.eduLevels[0], '030');
+  assert.equal(preview.request.cvSearchConditionInputVo.workyears, '0,99');
+  assert.ok(preview.ignored.some((v: string) => v.includes('3年及以上')));
 });
 
 test('buildSearchBody: 输出 application/x-www-form-urlencoded 需要的两个字段', () => {

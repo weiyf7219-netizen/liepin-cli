@@ -68,16 +68,91 @@ export function resolveUserStatus(value: string): string {
   return codes.join(',');
 }
 
-/** 校验并规范化年龄区间："低,高"（如 "25,35"）；空串表示不限 */
-export function resolveAgeRange(value: string): string {
-  if (!value) return '';
-  const m = value.trim().match(/^(\d{1,3})\s*,\s*(\d{1,3})$/);
-  if (!m) {
-    throw new Error(`--age 格式无效：“${value}”。应为 "低,高"（如 25,35）`);
+/** 学历计划写法归一化为猎聘学历代码表的键；未知写法报错并列出可选项 */
+export function normalizeLiepinDegree(raw?: string): string {
+  const token = String(raw ?? '').trim();
+  if (!token) return '';
+  const compact = token
+    .replace(/\s+/g, '')
+    .replace(/[（(].*?[）)]$/g, '')
+    .replace(/^统招/, '')
+    .replace(/^全日制/, '');
+  if (!compact || compact === '不限') return '';
+  const alias: Record<string, string> = {
+    '博士': '博士', '博士研究生': '博士',
+    '硕士': '硕士', '硕士及以上': '硕士', '硕士以上': '硕士', '硕士研究生': '硕士',
+    '本科': '本科', '本科及以上': '本科', '本科以上': '本科',
+    '大专': '大专', '大专及以上': '大专', '大专以上': '大专',
+    '中专': '中专', '中技': '中技', '中专/中技': '中专/中技',
+    '高中': '高中', '初中': '初中及以下', '初中及以下': '初中及以下',
+  };
+  if (alias[compact]) return alias[compact];
+  throw new Error(`--degree 取值无效：“${raw}”。可选：不限|博士|硕士|本科|大专|中专/中技|高中|初中及以下（也接受 本科及以上/硕士及以上/大专及以上）`);
+}
+
+/**
+ * 经验计划写法归一化。
+ * 猎聘只有固定档位；无法精确表达的开放/自定义区间返回空 code 并带 ignored 提示，由本地硬筛。
+ */
+export function normalizeLiepinExperience(raw?: string): { value: string; code: string; ignored?: string } {
+  const token = String(raw ?? '').trim();
+  if (!token || token === '不限') return { value: '', code: '0,99' };
+  const compact = token.replace(/\s+/g, '').replace(/[～~]/g, '-');
+  const presets: Record<string, string> = {
+    '应届': '应届', '应届生': '应届', '在校/应届': '应届', '在校应届': '应届',
+    '实习': '实习', '实习生': '实习',
+    '1年以内': '1年以内', '1年以下': '1年以内',
+    '1-3年': '1-3年', '1-3': '1-3年',
+    '3-5年': '3-5年', '3-5': '3-5年',
+    '5-10年': '5-10年', '5-10': '5-10年',
+    '10年以上': '10年以上', '10年及以上': '10年以上', '10年或以上': '10年以上', '10+': '10年以上',
+  };
+  if (presets[compact]) {
+    const value = presets[compact];
+    return { value, code: (WORKYEAR_CODES[value] || '').replace('$', ',') };
   }
-  const low = Number(m[1]);
-  const high = Number(m[2]);
-  if (low > high) {
+  const recognizableRange = compact.match(/^(\d{1,2})年?(?:(?:[-至到]\d{1,2})年?|(?:及以上|或以上|以上|\+|以下|以内))$/);
+  if (recognizableRange) {
+    return {
+      value: '',
+      code: '0,99',
+      ignored: `工作经验「${token}」无猎聘可精确匹配档位，未传给平台，请用本地硬筛（平台档位：应届|实习|1年以内|1-3年|3-5年|5-10年|10年以上）`,
+    };
+  }
+  throw new Error(`--experience 取值无效：“${raw}”。可选：不限|应届|实习|1年以内|1-3年|3-5年|5-10年|10年以上（也接受 3年及以上、3-8年 等区间写法，自动跳过并本地硬筛）`);
+}
+
+/** 校验并规范化年龄条件：支持计划写法（20-35岁 / 40岁及以下 / 40岁以上）和平台区间 "低,高" */
+export function resolveAgeRange(value: string): string {
+  const token = String(value ?? '').trim();
+  if (!token) return '';
+  const compact = token.replace(/\s+/g, '').replace(/，/g, ',').replace(/[～~]/g, '-');
+  if (compact === '不限') return '';
+
+  let low: number;
+  let high: number;
+  const pair = compact.match(/^(\d{1,3}),(\d{1,3})$/);
+  if (pair) {
+    low = Number(pair[1]);
+    high = Number(pair[2]);
+  } else {
+    const atMost = compact.match(/^(\d{1,3})岁?(?:及以下|以下|以内)$/);
+    const atLeast = compact.match(/^(\d{1,3})岁?(?:及以上|或以上|以上|\+)$/);
+    const range = compact.match(/^(\d{1,3})岁?[-至到](\d{1,3})岁?$/);
+    if (atMost) {
+      low = 16;
+      high = Number(atMost[1]);
+    } else if (atLeast) {
+      low = Number(atLeast[1]);
+      high = 99;
+    } else if (range) {
+      low = Number(range[1]);
+      high = Number(range[2]);
+    } else {
+      throw new Error(`--age 格式无效：“${value}”。支持 "低,高"（如 25,35）、"20-35岁"、"40岁及以下"、"40岁以上"`);
+    }
+  }
+  if (!Number.isInteger(low) || !Number.isInteger(high) || low > high) {
     throw new Error(`--age 区间无效：低值 ${low} 大于高值 ${high}`);
   }
   return `${low},${high}`;
@@ -116,16 +191,12 @@ export function resolveHideCommunicated(value: string): string {
   return code;
 }
 
-function resolveWorkYears(value: string): string {
-  if (!value || value === '不限') return '0,99';
-  const code = resolveCode(value, WORKYEAR_CODES);
-  if (!code) return '0,99';
-  return code.replace('$', ',');
-}
-
 function resolveEduLevels(value: string): string[] {
-  const code = resolveCode(value, DEGREE_CODES);
-  return code ? [code] : [];
+  const normalized = normalizeLiepinDegree(value);
+  if (!normalized) return [];
+  const code = DEGREE_CODES[normalized];
+  if (!code) throw new Error(`--degree 取值无效：“${value}”。可选：不限|博士|硕士|本科|大专|中专/中技|高中|初中及以下`);
+  return [code];
 }
 
 function resolveAnnualSalary(value: string): { low: string; high: string } {
@@ -371,10 +442,17 @@ export function resolveSearchParams(options: SearchOptions) {
   const limit = Number(limitRaw) || 20;
 
   const cityCode = city === '全国' ? '' : resolveCity(city);
-  const workYearCode = resolveWorkYears(experience);
-  const eduLevel = resolveEduLevels(degree)[0] || '';
+  const expNorm = normalizeLiepinExperience(experience);
+  const workYearCode = expNorm.code;
+  const degreeNorm = normalizeLiepinDegree(degree);
+  const eduLevel = resolveEduLevels(degreeNorm)[0] || '';
   const industryCode = resolveCode(industry, INDUSTRY_CODES);
   const salaryRange = resolveAnnualSalary(salary);
+  const ignored: string[] = [];
+  if (expNorm.ignored) ignored.push(expNorm.ignored);
+  if (salary.trim() && !salaryRange.low && !salaryRange.high) {
+    ignored.push(`薪资「${salary}」无猎聘固定档位，未传给平台，请用本地硬筛`);
+  }
   const userStatus = resolveUserStatus(options['user-status'] || '');
   const ageRange = resolveAgeRange(options.age || '');
   const companyKeys = company.trim();
@@ -391,9 +469,9 @@ export function resolveSearchParams(options: SearchOptions) {
   const effective: SearchEffective = {
     query,
     city,
-    experience,
+    experience: expNorm.value,
     salary,
-    degree,
+    degree: degreeNorm,
     industry,
     userStatus,
     age: ageRange,
@@ -418,6 +496,7 @@ export function resolveSearchParams(options: SearchOptions) {
     pageNum,
     limit,
     effective,
+    ignored,
     resolved: {
       cityCode,
       workYearCode,
@@ -510,6 +589,7 @@ export function previewSearch(options: SearchOptions) {
     command: 'search',
     effective: p.effective,
     resolved: p.resolved,
+    ignored: p.ignored,
     request: {
       cvSearchConditionInputVo: JSON.parse(params.get('cvSearchConditionInputVo') || '{}'),
       logForm: JSON.parse(params.get('logForm') || '{}'),
@@ -520,6 +600,7 @@ export function previewSearch(options: SearchOptions) {
 export async function search(page: RecruitPage, options: SearchOptions): Promise<any[]> {
   const startedAt = Date.now();
   const p = resolveSearchParams(options);
+  for (const msg of p.ignored) console.error(`提示：${msg}`);
 
   // 确保在猎聘招聘者「普通搜索」页。2026-12 起 /search 会 302 到 /ai-search，
   // 必须在 AI 搜索页点击「普通搜索」页签切回 /search，不能把 /ai-search 当成已就绪。
@@ -616,7 +697,7 @@ export async function search(page: RecruitPage, options: SearchOptions): Promise
     queryEcho: echo ? pickEcho(echo) : effectiveRecord,
     queryEchoSource: echo ? 'platform' : 'request',
     applied: appliedFilters(p.effective, p.resolved),
-    ignored: [],
+    ignored: p.ignored,
     stopReason,
   };
 
@@ -644,9 +725,9 @@ export const searchCommand = {
   args: [
     { name: 'query', type: 'string', required: true, positional: true, help: '搜索关键词（岗位名 / 技能 / 公司）' },
     { name: 'city', type: 'string', default: '全国', help: '城市名或代码（如 "北京" / "杭州" / "410"），按候选人现居住地过滤；期望城市见输出的 want_city' },
-    { name: 'experience', type: 'string', default: '', help: '工作经验：应届/1-3年/3-5年/5-10年/10年以上' },
-    { name: 'salary', type: 'string', default: '', help: '月薪范围：3K以下/3-5K/5-10K/10-15K/15-20K/20-30K/30-50K/50K以上' },
-    { name: 'degree', type: 'string', default: '', help: '学历：大专/本科/硕士/博士' },
+    { name: 'experience', type: 'string', default: '', help: '工作经验：应届/1年以内/1-3年/3-5年/5-10年/10年以上；也接受计划写法（如 3年及以上，无法精确匹配时跳过并本地筛）' },
+    { name: 'salary', type: 'string', default: '', help: '月薪范围：3K以下/3-5K/5-10K/10-15K/15-20K/20-30K/30-50K/50K以上；未命中平台档位不传并本地筛' },
+    { name: 'degree', type: 'string', default: '', help: '学历：大专/本科/硕士/博士；也接受计划写法（本科及以上→本科、硕士及以上→硕士、大专及以上→大专）' },
     { name: 'industry', type: 'string', default: '', help: '行业（如 "互联网" / "金融"）' },
     { name: 'company', type: 'string', default: '', help: '公司名关键词（如 "华为"），与关键词按 AND 组合；不传则不限公司' },
     { name: 'company-scope', type: 'string', default: '', help: '公司范围：all 全部公司（默认）/ current 目前公司 / past 过往公司' },

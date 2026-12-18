@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSearchBody, mapJobCard, resolveUserStatus, resolveAgeRange, resolveCompanyScope, resolveHideCommunicated, isSearchPageUrl, previewSearch, searchCommand } from './search.js';
+import { buildSearchBody, mapJobCard, resolveUserStatus, resolveAgeRange, resolveCompanyScope, resolveHideCommunicated, isSearchPageUrl, isNormalSearchPageUrl, ensureNormalSearchPage, previewSearch, searchCommand } from './search.js';
 import { readMeta } from '../contract/envelope.js';
 
 function parseSearchBody(body: string) {
@@ -97,9 +97,54 @@ test('isSearchPageUrl: 兼容 /search 与 /ai-search，排除其他页面', () =
   assert.equal(isSearchPageUrl('https://lpt.liepin.com/search?from=nav'), true);
   assert.equal(isSearchPageUrl('https://lpt.liepin.com/ai-search'), true);
   assert.equal(isSearchPageUrl('https://lpt.liepin.com/ai-search/'), true);
+  assert.equal(isSearchPageUrl('https://lpt.liepin.com/search/ai'), true);
   assert.equal(isSearchPageUrl('https://lpt.liepin.com/recommend'), false);
   assert.equal(isSearchPageUrl('https://lpt.liepin.com/searchfoo'), false);
   assert.equal(isSearchPageUrl(''), false);
+});
+
+test('isNormalSearchPageUrl: 只有普通搜索 /search 算就绪', () => {
+  assert.equal(isNormalSearchPageUrl('https://lpt.liepin.com/search'), true);
+  assert.equal(isNormalSearchPageUrl('https://lpt.liepin.com/search/'), true);
+  assert.equal(isNormalSearchPageUrl('https://lpt.liepin.com/search?from=nav'), true);
+  assert.equal(isNormalSearchPageUrl('https://lpt.liepin.com/ai-search'), false);
+  assert.equal(isNormalSearchPageUrl('https://lpt.liepin.com/search/ai'), false);
+  assert.equal(isNormalSearchPageUrl('https://lpt.liepin.com/recommend'), false);
+});
+
+test('ensureNormalSearchPage: /ai-search 自动点击普通搜索并切到 /search', async () => {
+  let url = 'https://lpt.liepin.com/ai-search';
+  let clicks = 0;
+  const page = {
+    url: () => url,
+    assertAvailable: () => {},
+    evaluate: async () => {
+      clicks += 1;
+      url = 'https://lpt.liepin.com/search';
+      return { ok: true, tag: 'SPAN', className: 'tab' };
+    },
+    goto: async () => {},
+    waitForSelector: async () => {},
+    click: async () => {},
+  } as any;
+  await ensureNormalSearchPage(page, { waitMs: 1000, findMs: 50, settleMs: 1 });
+  assert.equal(clicks, 1);
+  assert.equal(isNormalSearchPageUrl(url), true);
+});
+
+test('ensureNormalSearchPage: 没有普通搜索入口时停下报错', async () => {
+  const page = {
+    url: () => 'https://lpt.liepin.com/ai-search',
+    assertAvailable: () => {},
+    evaluate: async () => ({ ok: false, reason: 'not_found' }),
+    goto: async () => {},
+    waitForSelector: async () => {},
+    click: async () => {},
+  } as any;
+  await assert.rejects(
+    () => ensureNormalSearchPage(page, { waitMs: 100, findMs: 50, settleMs: 1 }),
+    /未找到可见的「普通搜索」页签/,
+  );
 });
 
 test('previewSearch: 默认值与实际请求一致，不联网', () => {

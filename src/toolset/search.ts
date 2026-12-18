@@ -5,7 +5,7 @@
 import type { RecruitPage } from '../browser/recruit-page.js';
 import {
   WORKYEAR_CODES, DEGREE_CODES, INDUSTRY_CODES,
-  resolveCity, resolveCode, resolveSalary, sleepRandom,
+  resolveCity, resolveCode, resolveSalary, sleep, sleepRandom,
 } from '../common/utils.js';
 import { LIEPIN_LPT_API, lptFetch, navigateToLpt } from '../common/lpt-utils.js';
 import { attachMeta, type EnvelopeMeta } from '../contract/envelope.js';
@@ -258,9 +258,94 @@ export function mapJobCard(item: any, rank: number) {
   };
 }
 
-/** 判定是否已在搜索页（2026-12 起 /search 会 302 到 /ai-search） */
+/** 判定是否在搜索相关页面（/search 或 /ai-search） */
 export function isSearchPageUrl(url: string): boolean {
   return /^https?:\/\/lpt\.liepin\.com\/(?:ai-)?search(?:[/?#]|$)/.test(String(url || ''));
+}
+
+/** 判定是否已切到「普通搜索」页（URL 必须是 /search，不能是 /ai-search 或 /search/ai） */
+export function isNormalSearchPageUrl(url: string): boolean {
+  try {
+    const u = new URL(String(url || ''));
+    return u.hostname === 'lpt.liepin.com' && u.pathname.replace(/\/+$/, '') === '/search';
+  } catch {
+    return false;
+  }
+}
+
+type NormalSearchTabClick = { ok: boolean; reason?: string; tag?: string; className?: string; error?: string };
+
+/** 点击猎聘搜索页的「普通搜索」页签；点击本身可能改变路由，失败由调用方按 URL 判定。 */
+async function clickNormalSearchTab(page: RecruitPage): Promise<NormalSearchTabClick> {
+  try {
+    return await page.evaluate(() => {
+      const norm = (v: unknown) => (v ?? '').toString().replace(/\s+/g, '').trim();
+      const visible = (el: Element) => {
+        if (!(el instanceof HTMLElement)) return false;
+        const style = getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      };
+      const nodes = Array.from(document.querySelectorAll('a,button,div,span,li,p,[role="tab"]'))
+        .filter((el) => norm(el.textContent) === '普通搜索' && visible(el));
+      if (nodes.length === 0) return { ok: false, reason: 'not_found' };
+      const target = nodes.sort((a, b) => {
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+        return ra.width * ra.height - rb.width * rb.height;
+      })[0]!;
+      target.scrollIntoView({ block: 'center', inline: 'nearest' });
+      (target as HTMLElement).click();
+      return {
+        ok: true,
+        tag: target.tagName,
+        className: String((target as HTMLElement).className ?? ''),
+      };
+    }) as NormalSearchTabClick;
+  } catch (error) {
+    // 点击可能立即触发 SPA 路由跳转，执行上下文/页面版本随之变化。
+    // 不把这类异常当失败，交给调用方用 page.url() 判断是否已切到 /search。
+    return { ok: false, reason: 'navigation', error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** 确保处于猎聘「普通搜索」页；如果落在 /ai-search，点击「普通搜索」页签切回 /search。 */
+export async function ensureNormalSearchPage(
+  page: RecruitPage,
+  options: { waitMs?: number; findMs?: number; settleMs?: number } = {},
+): Promise<void> {
+  const { waitMs = 10_000, findMs = 5_000, settleMs = 1200 } = options;
+  if (isNormalSearchPageUrl(page.url())) return;
+  if (!isSearchPageUrl(page.url())) {
+    await navigateToLpt(page, '/search', 2);
+  }
+  if (isNormalSearchPageUrl(page.url())) return;
+
+  let clicked: NormalSearchTabClick = { ok: false, reason: 'not_found' };
+  const findDeadline = Date.now() + findMs;
+  for (;;) {
+    clicked = await clickNormalSearchTab(page);
+    if (clicked.ok || clicked.reason !== 'not_found') break;
+    if (Date.now() >= findDeadline) break;
+    await sleep(300);
+  }
+  if (!clicked.ok && clicked.reason === 'not_found') {
+    throw new Error('当前在猎聘 AI 搜索页，但未找到可见的「普通搜索」页签；未切换，停止搜索。');
+  }
+
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    page.assertAvailable();
+    if (isNormalSearchPageUrl(page.url())) {
+      await sleep(settleMs);
+      page.assertAvailable();
+      return;
+    }
+    await sleep(200);
+  }
+  page.assertAvailable();
+  throw new Error(`点击「普通搜索」后页面未切换到 /search（当前 ${page.url()}）；停止搜索。`);
 }
 
 function toNumber(value: unknown): number | null {
@@ -436,12 +521,12 @@ export async function search(page: RecruitPage, options: SearchOptions): Promise
   const startedAt = Date.now();
   const p = resolveSearchParams(options);
 
-  // 确保在猎聘招聘者页面上。2026-12 起 /search 会 302 到 /ai-search，两者都算搜索页
-  const currentUrl = await page.evaluate(() => window.location.href);
-  if (!isSearchPageUrl(String(currentUrl))) {
+  // 确保在猎聘招聘者「普通搜索」页。2026-12 起 /search 会 302 到 /ai-search，
+  // 必须在 AI 搜索页点击「普通搜索」页签切回 /search，不能把 /ai-search 当成已就绪。
+  if (!isSearchPageUrl(page.url())) {
     console.error('正在跳转到招聘者端搜索人才...');
-    await navigateToLpt(page, '/search', 2);
   }
+  await ensureNormalSearchPage(page);
 
   const apiUrl = `${LIEPIN_LPT_API}/api/com.liepin.searchfront4r.b.search`;
   const allJobs: any[] = [];

@@ -76,6 +76,8 @@ liepin resume "<resume_id>" --json
 
 `search --city` 按候选人现居住地过滤，期望城市另见结果中的 `want_city`。加 `--json` 能读到表格中未显示的标识符和字段。
 
+猎聘 `/search` 可能自动跳到 `/ai-search`；`liepin search` 会自动点击页面「普通搜索」页签切回 `/search`，找不到入口或切换失败会报错停止，不会在 AI 搜索页继续执行搜索。
+
 搜索支持平台级过滤已沟通/已查看：`--hide-communicated me` 对应「隐藏我已沟通」，`--hide-communicated team` 对应「隐藏我和同事已沟通」，`--hide-viewed` 对应「隐藏已查看」。结果 JSON 额外保留平台返回的 `communicated` / `viewed` 布尔字段，便于核对。
 
 ### 4. 查看职位、推荐和投递候选人
